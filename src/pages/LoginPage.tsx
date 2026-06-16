@@ -1,23 +1,19 @@
 import { FormEvent, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui'
 import { env } from '@/utils'
+import { useLoginMutation, useErrorMessage } from '@/hooks'
 
 export function LoginPage() {
-  const navigate = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [error, setError] = useState('')
+
+  const login = useLoginMutation()
+  const errorMessage = useErrorMessage(login.error)
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
-    setError('')
-    // Placeholder — real auth will be wired in a subsequent issue
-    if (!email || !password) {
-      setError('Please enter your email and password.')
-      return
-    }
-    navigate('/dashboard')
+    if (!email || !password) return
+    login.mutate({ email, password })
   }
 
   return (
@@ -26,9 +22,9 @@ export function LoginPage() {
         Sign in to {env.appName}
       </h2>
 
-      {error && (
+      {errorMessage && (
         <div className="mb-4 rounded-md bg-red-50 px-4 py-3 text-sm text-red-700">
-          {error}
+          {errorMessage}
         </div>
       )}
 
@@ -65,7 +61,7 @@ export function LoginPage() {
           />
         </div>
 
-        <Button type="submit" className="w-full" size="md">
+        <Button type="submit" className="w-full" size="md" isLoading={login.isPending}>
           Sign In
         </Button>
       </form>

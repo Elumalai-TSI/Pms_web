@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { env } from '@/utils/env'
+import { tokenManager } from '@/store/tokenManager'
 
 const api = axios.create({
   baseURL: env.apiBaseUrl,
@@ -10,20 +11,69 @@ const api = axios.create({
 })
 
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem(env.authTokenKey)
+  const token = tokenManager.token
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
   return config
 })
 
+let isRefreshing = false
+let refreshSubscribers: Array<(token: string) => void> = []
+
+function notifySubscribers(token: string) {
+  refreshSubscribers.forEach((cb) => cb(token))
+  refreshSubscribers = []
+}
+
+function clearAuthAndRedirect() {
+  tokenManager.token = null
+  tokenManager.refreshToken = null
+  // Defer to allow pending state updates to settle
+  window.location.href = '/login'
+}
+
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
-    if (error.response?.status === 401) {
-      localStorage.removeItem(env.authTokenKey)
-      localStorage.removeItem(env.refreshTokenKey)
-      window.location.href = '/login'
+  async (error) => {
+    const originalRequest = error.config
+    if (error.response?.status === 401 && !originalRequest._retry) {
+      const refreshToken = tokenManager.refreshToken
+      if (!refreshToken) {
+        clearAuthAndRedirect()
+        return Promise.reject(error)
+      }
+
+      if (isRefreshing) {
+        return new Promise<string>((resolve) => {
+          refreshSubscribers.push(resolve)
+        }).then((token) => {
+          originalRequest.headers.Authorization = `Bearer ${token}`
+          return api(originalRequest)
+        })
+      }
+
+      originalRequest._retry = true
+      isRefreshing = true
+
+      try {
+        const { data } = await axios.post(`${env.apiBaseUrl}/auth/refresh`, {
+          refresh_token: refreshToken,
+        })
+        const newToken: string = data.access_token
+        tokenManager.token = newToken
+        if (data.refresh_token) {
+          tokenManager.refreshToken = data.refresh_token
+        }
+        notifySubscribers(newToken)
+        originalRequest.headers.Authorization = `Bearer ${newToken}`
+        return api(originalRequest)
+      } catch {
+        clearAuthAndRedirect()
+        return Promise.reject(error)
+      } finally {
+        isRefreshing = false
+      }
     }
     return Promise.reject(error)
   }
